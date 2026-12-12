@@ -1,9 +1,9 @@
 {
-  "release_tag": "data-2026-11",
+  "release_tag": "data-2026-12",
   "asset": "wasde_full.parquet",
-  "sha256": "f0eb19c80f341f703f0d2d613b818ef1df13d6d6b98af3be4610e9f1a32851b8",
-  "bytes": 2261191,
-  "reports": 194,
-  "latest_report": "2026-11",
-  "updated_at": "2026-11-12T07:04:08+00:00"
+  "sha256": "a07ddefcac563c015b987326259798a0055ff70f520b3f9382d0097041ffaa98",
+  "bytes": 2280077,
+  "reports": 195,
+  "latest_report": "2026-12",
+  "updated_at": "2026-12-12T20:43:11+00:00"
 }
