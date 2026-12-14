@@ -1,0 +1,53 @@
+# Warns before REFRESH_TOKEN expires. A fine-grained PAT that runs out makes every refresh fail
+# with HTTP 401 (December 2026: four days without a refresh). This run fails WARN_DAYS before the
+# expiry date, so GitHub's "Run failed: Token expiry check" email arrives while there is time
+# to renew the secret (docs/REFRESH.md, What the owner must enable, step 3).
+name: Token expiry check
+
+on:
+  schedule:
+    # Mondays and Thursdays: a few warnings inside the window even if GitHub skips a run.
+    - cron: "41 10 * * 1,4"
+  workflow_dispatch:
+  pull_request:
+    paths: [.github/workflows/token-expiry.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  refresh-token:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ secrets.REFRESH_TOKEN }}
+      REPO: ${{ github.repository }}
+      WARN_DAYS: 21
+    steps:
+      - name: REFRESH_TOKEN is valid and not about to expire
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "No REFRESH_TOKEN secret (or a fork PR): the refresh uses GITHUB_TOKEN, nothing to check." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if ! headers=$(gh api -i "repos/$REPO" 2>/tmp/err); then
+            if grep -q 'HTTP 401' /tmp/err; then
+              echo "::error title=REFRESH_TOKEN rejected::GitHub answered HTTP 401: the token is expired or revoked. The refresh fails until it is renewed."
+            else
+              echo "::error title=GitHub API unavailable::$(cat /tmp/err)"
+            fi
+            exit 1
+          fi
+          # Sent for tokens with an expiry date, e.g. "2027-01-12 03:00:00 UTC".
+          expiry=$(printf '%s\n' "$headers" | tr -d '\r' \
+            | grep -i '^github-authentication-token-expiration:' | cut -d' ' -f2- || true)
+          if [ -z "$expiry" ]; then
+            echo "REFRESH_TOKEN is valid and has no expiry date." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          days=$(( ( $(date -u -d "$expiry" +%s) - $(date -u +%s) ) / 86400 ))
+          echo "REFRESH_TOKEN is valid and expires on $expiry ($days days)." >> "$GITHUB_STEP_SUMMARY"
+          if [ "$days" -lt "$WARN_DAYS" ]; then
+            echo "::error title=REFRESH_TOKEN expires in $days days::It expires on $expiry. Renew it and update the REFRESH_TOKEN secret before then."
+            exit 1
+          fi
