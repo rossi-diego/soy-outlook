@@ -1,0 +1,45 @@
+{
+ "archive_schema_version": 1,
+ "as_of_close": "2026-12-17",
+ "generated_at": "2026-12-18T06:35:17+00:00",
+ "version": "2.1.0",
+ "latest_wasde": {
+  "month": "2026-12",
+  "release_date": "2026-12-10"
+ },
+ "interval_method": "empirical quantiles of past errors",
+ "interval_centring": "median",
+ "p0_c_bu": 1259.5,
+ "horizons": [
+  {
+   "h": 1,
+   "model": "rw",
+   "target_date": "2027-01-17",
+   "central": 1259.5,
+   "q025": 1147.77,
+   "q100": 1189.63,
+   "q900": 1339.39,
+   "q975": 1397.26
+  },
+  {
+   "h": 3,
+   "model": "rw",
+   "target_date": "2027-03-17",
+   "central": 1259.5,
+   "q025": 1072.82,
+   "q100": 1113.25,
+   "q900": 1396.45,
+   "q975": 1592.73
+  },
+  {
+   "h": 6,
+   "model": "rw",
+   "target_date": "2027-06-17",
+   "central": 1259.5,
+   "q025": 1050.65,
+   "q100": 1089.09,
+   "q900": 1477.09,
+   "q975": 1770.11
+  }
+ ]
+}
