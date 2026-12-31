@@ -51,6 +51,20 @@ jobs:
       SOY_WASDE_LOCK: ${{ github.workspace }}/data/wasde.lock.json
       GH_TOKEN: ${{ secrets.REFRESH_TOKEN || github.token }}
     steps:
+      # Names an expired or revoked REFRESH_TOKEN as the cause, before any other step fails on
+      # it. The `||` fallback in GH_TOKEN only applies to an empty secret: an expired one is
+      # still used, and every gh call then fails with HTTP 401 (December 2026).
+      # token-expiry.yml warns weeks before the expiry date.
+      - name: Check the refresh token
+        run: |
+          if err=$(gh api "repos/${{ github.repository }}" --silent 2>&1); then exit 0; fi
+          if printf '%s' "$err" | grep -q 'HTTP 401'; then
+            echo "::error title=REFRESH_TOKEN rejected::GitHub answered HTTP 401: the REFRESH_TOKEN secret is expired or revoked. Renew it (docs/REFRESH.md, What the owner must enable, step 3)."
+          else
+            echo "::error title=GitHub API unavailable::Could not reach the GitHub API: ${err}"
+          fi
+          exit 1
+
       # Publishing goes through main one data PR at a time: a run that started while the previous
       # run's PR was still waiting on its checks would otherwise build on, and could rewrite
       # archive files of, a main that does not have that data yet. A PR still open after 20
@@ -183,15 +197,35 @@ jobs:
         # A failure before the guard decided (install, a pending data PR, an unreadable meta.json)
         # alerts too; only a guard that said "nothing to do" stays quiet.
         if: always() && ((failure() && steps.guard.outputs.should_run != 'false') || (steps.guard.outputs.should_run == 'true' && (steps.validate.outputs.degraded == 'true' || steps.validate.outputs.stale == 'true')))
+        # GITHUB_TOKEN, not REFRESH_TOKEN, and an explicit -R: the alert must still go out when
+        # REFRESH_TOKEN is the failure and when the run failed before the checkout. An issue
+        # opened by github-actions[bot] also notifies the owner, who gets no notification for
+        # issues opened with their own PAT.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
           title="Data refresh needs attention"
           body="Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           Outcome: ${{ job.status }}; stale: ${{ steps.validate.outputs.stale || 'unknown' }}; degraded sources: ${{ steps.validate.outputs.degraded_sources || 'none' }}.
-          The site shows a stale banner on its own once the close is more than 3 business days old."
-          gh label create data-alert --color B7791F --description "Stale or degraded data refresh" 2>/dev/null || true
-          num=$(gh issue list --label data-alert --state open --json number --jq '.[0].number')
+          The cause is in the run's annotations. The site shows a stale banner on its own once the close is more than 3 business days old."
+          gh label create data-alert -R "$REPO" --color B7791F --description "Stale or degraded data refresh" 2>/dev/null || true
+          num=$(gh issue list -R "$REPO" --label data-alert --state open --json number --jq '.[0].number')
           if [ -n "$num" ]; then
-            gh issue comment "$num" --body "$body"
+            gh issue comment "$num" -R "$REPO" --body "$body"
           else
-            gh issue create --title "$title" --label data-alert --body "$body"
+            gh issue create -R "$REPO" --title "$title" --label data-alert --body "$body"
           fi
+
+      # Dead man's switch: healthchecks.io alerts when no successful run pings it on a weekday.
+      # That also covers runs GitHub delays for hours or skips, which send no failure email.
+      # Without the HEALTHCHECK_URL secret this step does nothing (setup: docs/REFRESH.md).
+      - name: Heartbeat (healthchecks.io)
+        if: always()
+        env:
+          HC: ${{ secrets.HEALTHCHECK_URL }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          [ -n "$HC" ] || exit 0
+          [ "$JOB_STATUS" = "success" ] || HC="$HC/fail"
+          curl -fsS -m 10 --retry 3 -o /dev/null "$HC" || echo "::warning::Heartbeat ping failed"
