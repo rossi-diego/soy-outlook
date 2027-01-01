@@ -33,7 +33,7 @@ This is how new data reaches the site, what stops bad data, and what the reposit
   - `as_of_close` and the latest WASDE never go backwards.
   - Backtest rows and weekly history points shrink by at most `MAX_ROW_LOSS_SHARE` (2%).
   - Every archived outlook is still present and byte-identical.
-- **Archive.** An outlook built within `ARCHIVE_MAX_LAG_BDAYS` (1) business day of its close must be in the archive.
+- **Archive.** An outlook built within `ARCHIVE_MAX_LAG_BDAYS` (1) CBOT session of its close must be in the archive. An outlook the pipeline recorded as late when it built it (`freshness.bdays_close_to_generated`) may stay out, even if the rule has changed since.
 
 The results are written to the run summary and as step outputs: `ok`, `stale`, `degraded`, `degraded_sources` and `as_of_close`.
 
@@ -65,7 +65,7 @@ A run that GitHub delays for hours or skips sends no failure email and opens no 
 
 - Each publish writes `web/public/data/archive/<as_of_close>.json` with the horizons, central values, ranges, model, interval method and code version. It does this only if the file does not exist yet, so a file is never rewritten, and the gate rejects any refresh that would change or delete one.
 - If the same close is published again with a newer WASDE report (a forced re-run after a late report), that outlook is archived too, as `archive/<as_of_close>_<wasde month>.json`.
-- An outlook built more than `ARCHIVE_MAX_LAG_BDAYS` (1) business day after its close, such as an offline rebuild on an old cache, is published but not archived. Later closes are already known by then, so archiving it would backfill the record with hindsight.
+- An outlook built more than `ARCHIVE_MAX_LAG_BDAYS` (1) CBOT session after its close, such as an offline rebuild on an old cache, is published but not archived. Later closes are already known by then, so archiving it would backfill the record with hindsight. The lag counts sessions, not weekdays (`sessions_between`): an exchange holiday adds no price, so the close on the eve of one, which only the next session's quote settles, is still on record. Until January 2027 the lag counted weekdays, so an outlook built across a holiday was left out (the December 30, 2026 outlook, built on the January 1 holiday, was). The stale banner still counts weekdays.
 - `archive/index.json` is rebuilt on every run. Each horizon's outcome is the last CBOT close on or before its target date, marked `inside80` and `inside95`, and `pending` until that date passes.
 - **Revisions (P23b).** If a later run sees a revised close for an archived date, it writes `<date>.r<N>.json` (`revision`, `revises`, `revision_reason`) next to the original, which is never rewritten. `check_revision_chain` in `publish/validate.py` rejects a revision whose number or `revises` link is wrong, and only the first-published record is scored. The newest archive record must match `outlook.json`; publish, `soyforecast validate`, a pytest and an e2e test check this.
 - The Track record page shows these rows under "Published outlooks against what happened".

@@ -254,7 +254,8 @@ STALE_CLOSE_BDAYS = 3
 # this share of backtest rows or of weekly history points.
 MAX_ROW_LOSS_SHARE = 0.02
 # Outlook archive (P23): an outlook is archived only when it is built within this many
-# business days of its as-of close (dated in Chicago). A later rebuild, for example an
+# CBOT sessions of its as-of close (dated in Chicago; exchange holidays do not count, see
+# freshness.sessions_between; until January 2027 weekdays did). A later rebuild, for example an
 # offline run on an old cache after closes beyond the as-of date are known, is published
 # but never enters the unseen record, so the archive cannot be backfilled with hindsight.
 ARCHIVE_MAX_LAG_BDAYS = 1

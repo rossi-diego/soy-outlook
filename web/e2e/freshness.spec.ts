@@ -9,7 +9,7 @@ async function freshness(page: Page): Promise<Freshness> {
   return (await (await page.request.get("/data/meta.json")).json()).freshness;
 }
 
-// An outlook built more than this many business days after its close is published but never archived,
+// An outlook built more than this many CBOT sessions after its close is published but never archived,
 // so a late rebuild cannot backfill the unseen record (soyforecast.config.ARCHIVE_MAX_LAG_BDAYS, kept
 // in step by tests/test_freshness_and_archive.py). The checks below follow validate.check_archived.
 const ARCHIVE_MAX_LAG_BDAYS = 1;

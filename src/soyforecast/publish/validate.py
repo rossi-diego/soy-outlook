@@ -8,7 +8,7 @@ Four kinds of check, each returning human-readable problems (an empty list passe
   deltas    - against the previously published copy: the as-of close and the latest WASDE
               never go backwards, backtest rows and weekly history do not shrink by more
               than MAX_ROW_LOSS_SHARE, and archived outlooks are untouched (append-only);
-  archive   - an outlook built within ARCHIVE_MAX_LAG_BDAYS of its close is on record, so
+  archive   - an outlook built within ARCHIVE_MAX_LAG_BDAYS sessions of its close is on record, so
               every timely outlook the site shows can be scored later, and the newest
               archived record of the outlook on the site matches outlook.json (a revised
               close is a new `.r<N>` record, never a silent difference, and each `.r<N>`
@@ -192,7 +192,11 @@ def check_archived(data: Path, meta: dict[str, Any]) -> list[str]:
     records = records_for(load_archive(data), as_of, month)
     if not records:
         snap = {"as_of_close": as_of, "generated_at": meta["generated_at"]}
-        if build_lag_bdays(snap) > ARCHIVE_MAX_LAG_BDAYS:
+        # Late by today's rule, or by the lag the pipeline recorded when it built the outlook
+        # (meta.freshness): a later change of the rule never turns an outlook that was left out
+        # on purpose into a gap in the record.
+        recorded = meta.get("freshness", {}).get("bdays_close_to_generated", 0)
+        if max(build_lag_bdays(snap), recorded) > ARCHIVE_MAX_LAG_BDAYS:
             return []
         return [f"outlook for {as_of} ({month} WASDE) is not archived"]
     newest = records[-1]
