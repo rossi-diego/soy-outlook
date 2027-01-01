@@ -1,11 +1,13 @@
 """Only final front-month sessions are ever published, whatever triggers the run.
 
-Regressions for three real incidents:
+Regressions for four real incidents:
 * 2026-11-11 10:46 UTC (04:46 Chicago): a manual run published Yahoo's moving 2026-11-11 bar;
 * 2026-11-10 02:24 UTC (20:24 Chicago on the 9th): a delayed cron published the 2026-11-09 bar
   while it moved with overnight Globex trades (1192.5 against a 1182.25 settlement);
 * 2026-11-06/09: ZS=F's newest bars quoted F27 while the series was still X26 (Yahoo moves the
   continuous symbol to the liquid contract before the front expires), and were rewritten later.
+* 2026-12-31/2027-01-01: Yahoo answered the contract download for the sessions after the cache
+  (a window starting 12-30) with no bars, though a longer window had them; no close was added.
 """
 
 from __future__ import annotations
@@ -962,6 +964,90 @@ def test_on_the_monday_after_an_expiry_a_delisted_contract_counts_as_gone():
     )
     assert got.index.max() == pd.Timestamp("2026-11-13")
     assert got.loc["2026-11-12"] == 1201.0 and "ZS=F used" in issues[0][1]
+
+
+# ---------------------------------------------------------------- Yahoo's short-window blackout
+
+
+def _sessions(first: str, last: str) -> pd.DatetimeIndex:
+    days = pd.bdate_range(first, last)
+    return days[[is_session(d.date()) for d in days]]
+
+
+def _short_window_yahoo(zs_f: pd.Series, contracts: dict[str, pd.Series], today: str):
+    """Yahoo since 2026-12-31: a window starting within a week of today has no bars at all."""
+    full = _yahoo(zs_f, contracts)
+
+    def download(ticker: str, start: str) -> pd.Series:
+        if pd.Timestamp(start) > pd.Timestamp(today) - pd.Timedelta(days=7):
+            return pd.Series(dtype="float64")
+        s = full(ticker, start)
+        return s[s.index >= pd.Timestamp(start)]
+
+    return download
+
+
+def _f27_year_end() -> pd.Series:
+    """F27 as Yahoo had it on 2027-01-01: front month, quoted through 12-31 (eve of a holiday)."""
+    f27 = pd.Series(1260.0, index=_sessions("2026-08-03", "2027-01-04"), name="c")
+    f27.loc["2026-12-30"], f27.loc["2026-12-31"] = 1266.25, 1278.5
+    return f27
+
+
+def test_the_sessions_after_the_cache_survive_yahoos_short_window_blackout():
+    """2027-01-01: a download from 12-30 came back empty although Yahoo had both sessions."""
+    f27 = _f27_year_end()
+    trusted = f27[f27.index <= "2026-12-29"]
+    yahoo = _short_window_yahoo(f27, {"F27": f27}, "2027-01-01")
+    got, added, issues = stitch_front_contracts(f27, yahoo, utc("2027-01-01T08:18"), trusted)
+    assert issues == []
+    assert added == [pd.Timestamp("2026-12-30"), pd.Timestamp("2026-12-31")]
+    assert got.loc["2026-12-30"] == 1266.25 and got.loc["2026-12-31"] == 1278.5
+
+
+def test_a_contract_with_no_bar_after_the_cache_still_ends_the_series():
+    """The longer download must not hide a contract whose bars stop at the cache."""
+    days = _sessions("2026-08-03", "2026-12-31")
+    zs_f = pd.Series(1270.0, index=days)  # the next contract: never published for F27
+    f27 = pd.Series(1260.0, index=days[days <= "2026-12-29"])
+    got, _, issues = stitch_front_contracts(
+        zs_f, _yahoo(zs_f, {"F27": f27}), utc("2027-01-01T08:18"), f27
+    )
+    assert got.index.max() == pd.Timestamp("2026-12-29")
+    assert [m for _, m in issues] == ["ZSF27.CBT download failed: series ends before 2026-12-30"]
+
+
+@pytest.mark.settlement
+def test_year_end_2026_end_to_end(tmp_path):
+    """The real runs: cache through 12-29, a holiday run, then Monday's settlement for 12-31."""
+    f27 = _f27_year_end()
+    contracts = {"X26": f27[f27.index <= "2026-11-12"], "F27": f27}
+    fetch_soy_prices(
+        tmp_path,
+        downloader=_yahoo(f27, contracts),
+        now=utc("2026-12-30T10:00"),
+        quote=_quote(None, None),
+    )
+    log = SourceLog()
+    holiday = fetch_soy_prices(
+        tmp_path,
+        downloader=_short_window_yahoo(f27, contracts, "2027-01-01"),
+        sources=log,
+        now=utc("2027-01-01T08:18"),
+        quote=_quote(None, None),
+    )
+    # 12-30 settles from its bar; 12-31 precedes a holiday, so it waits for Monday's quote.
+    assert holiday.index.max() == pd.Timestamp("2026-12-30")
+    assert holiday.loc["2026-12-30"] == 1266.25
+    assert log.sources["prices"].status == "live" and log.degraded == []
+    monday = fetch_soy_prices(
+        tmp_path,
+        downloader=_short_window_yahoo(f27, contracts, "2027-01-04"),
+        now=utc("2027-01-04T16:00"),
+        quote=_quote(1280.0, "2027-01-04T15:30"),
+    )
+    assert monday.index.max() == pd.Timestamp("2026-12-31")
+    assert monday.loc["2026-12-31"] == 1280.0
 
 
 def _refresh_cron_hours() -> list[int]:

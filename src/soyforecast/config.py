@@ -238,6 +238,12 @@ PRICE_CONTRACT_WINDOW_BDAYS = 60
 # On the newest PRICE_REQUIRE_CONTRACT_BDAYS sessions a front-contract bar is required: a date
 # without one ends the series there rather than falling back to ZS=F.
 PRICE_REQUIRE_CONTRACT_BDAYS = 10
+# Contract downloads start this many calendar days before the first session they fill, and the
+# bars before it are dropped. Since December 31, 2026 Yahoo answers a daily-bar window starting
+# within about a week of now with no bars at all, for every soybean symbol, while a longer
+# window holds the same recent sessions; asking only for the one or two sessions after the
+# cache then reads as a failed download.
+PRICE_DOWNLOAD_LOOKBACK_DAYS = 45
 # An archived close that differs from the final series by more than this (cents/bu) gets a
 # "close revised" revision record.
 CLOSE_REVISION_TOL_C_BU = 0.25
