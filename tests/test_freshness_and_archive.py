@@ -322,3 +322,15 @@ def test_cli_validate_and_guard_write_github_outputs(published, tmp_path, monkey
     res = runner.invoke(app, ["guard", "--event", "wasde", "--meta", str(published / "meta.json")])
     assert res.exit_code == 0 and "should_run=" in out.read_text()
     assert runner.invoke(app, ["guard", "--event", "nope"]).exit_code != 0
+
+
+def test_the_site_tests_use_the_archive_lag_limit():
+    """web/e2e/freshness.spec.ts lets a late, unarchived outlook through like check_archived."""
+    import re
+
+    from soyforecast.config import ARCHIVE_MAX_LAG_BDAYS
+
+    spec = Path(__file__).resolve().parents[1] / "web" / "e2e" / "freshness.spec.ts"
+    m = re.search(r"const ARCHIVE_MAX_LAG_BDAYS = (\d+);", spec.read_text(encoding="utf-8"))
+    assert m, "freshness.spec.ts no longer states ARCHIVE_MAX_LAG_BDAYS"
+    assert int(m.group(1)) == ARCHIVE_MAX_LAG_BDAYS
