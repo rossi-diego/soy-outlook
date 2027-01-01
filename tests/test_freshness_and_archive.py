@@ -17,11 +17,12 @@ from soyforecast.freshness import (
     business_days_between,
     freshness_block,
     is_wasde_day,
+    sessions_between,
 )
 from soyforecast.ingest.prices import fetch_soy_prices
 from soyforecast.publish.archive import load_archive, publish_archive, score
 from soyforecast.publish.schema import SCHEMA_VERSION, validate_payload
-from soyforecast.publish.validate import check_revision_chain, validate
+from soyforecast.publish.validate import check_archived, check_revision_chain, validate
 
 FIXTURES = Path(__file__).parent / "fixtures" / "bronze"
 
@@ -36,6 +37,25 @@ def test_business_days_between_counts_weekdays_after_start():
     assert business_days_between("2026-11-06", "2026-11-11") == 3
     assert business_days_between("2026-11-06", "2026-11-12") == 4
     assert business_days_between("2026-11-09", "2026-11-06") == 0
+
+
+def test_sessions_between_skips_exchange_holidays():
+    # December 31, 2026 is the eve of the New Year holiday; Monday January 4 is the next session.
+    assert sessions_between("2026-12-31", "2027-01-04") == 1
+    assert business_days_between("2026-12-31", "2027-01-04") == 2
+    assert sessions_between("2026-12-31", "2027-01-03") == 0  # the holiday and a weekend
+    assert sessions_between("2026-12-30", "2027-01-01") == 1  # December 31 only
+    # Thanksgiving (November 26) is closed; the Friday after it trades.
+    assert sessions_between("2026-11-25", "2026-11-30") == 2
+    assert sessions_between("2026-11-06", "2026-11-09") == 1  # Fri -> Mon, no holiday
+    assert sessions_between("2026-11-09", "2026-11-06") == 0
+
+
+def test_freshness_block_counts_sessions_from_the_close_to_the_build():
+    block = freshness_block(
+        "2026-12-31", datetime(2027, 1, 4, 20, tzinfo=UTC), None, SourceLog(), False
+    )
+    assert block["bdays_close_to_generated"] == 1
 
 
 def test_wasde_day_uses_the_chicago_date():
@@ -195,6 +215,19 @@ def test_archive_keeps_a_wasde_day_republish_and_skips_late_rebuilds(tmp_path):
     assert publish_archive(late_meta, late_outlook, prices, tmp_path)["n_outlooks"] == 3
 
 
+def test_archive_keeps_a_pre_holiday_close_built_the_next_session(tmp_path):
+    """December 31, 2026 is only settled by Monday January 4's quote: one session later."""
+    prices = pd.Series(1000.0, index=pd.bdate_range("2026-11-02", "2027-01-29"))
+    late_meta, late_outlook = _meta_outlook("2026-12-30")
+    late_meta["generated_at"] = "2027-01-04T20:00:00+00:00"  # December 31 and January 4
+    assert publish_archive(late_meta, late_outlook, prices, tmp_path)["n_outlooks"] == 0
+    assert not (tmp_path / "archive" / "2026-12-30.json").exists()
+    meta, outlook = _meta_outlook("2026-12-31")
+    meta["generated_at"] = "2027-01-04T20:00:00+00:00"
+    assert publish_archive(meta, outlook, prices, tmp_path)["n_outlooks"] == 1
+    assert (tmp_path / "archive" / "2026-12-31.json").exists()
+
+
 # ---------------------------------------------------------------- validation gate and fixtures
 
 
@@ -259,6 +292,22 @@ def test_gate_requires_a_timely_outlook_to_be_archived(published, tmp_path):
     meta["generated_at"] = "2026-11-11T21:00:00+00:00"
     (data / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
     assert validate(data, meta["schema_version"], now=now).ok
+
+
+def test_gate_keeps_an_outlook_left_out_under_the_rule_it_was_built_by(published, tmp_path):
+    """The December 30, 2026 outlook was built on the January 1 holiday: two weekdays after its
+    close, so it was left out, while the lag now counts one session. The lag the pipeline
+    recorded then (meta.freshness) lets it stay out; a timely one must still be archived."""
+    data = tmp_path / "data"
+    shutil.copytree(published, data)
+    meta = json.loads((data / "meta.json").read_text(encoding="utf-8"))
+    (data / "archive" / f"{meta['as_of_close']}.json").unlink()
+    meta["freshness"]["bdays_close_to_generated"] = 2
+    assert check_archived(data, meta) == []
+    meta["freshness"]["bdays_close_to_generated"] = 1
+    assert check_archived(data, meta) == [
+        f"outlook for {meta['as_of_close']} (2026-10 WASDE) is not archived"
+    ]
 
 
 def test_gate_requires_the_newest_record_to_match_the_live_outlook(published, tmp_path):

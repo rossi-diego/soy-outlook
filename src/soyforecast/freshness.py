@@ -137,6 +137,22 @@ def is_session(day: date) -> bool:
     return day.weekday() < 5 and day not in cbot_holidays(day.year)
 
 
+def sessions_between(start: Any, end: Any) -> int:
+    """CBOT sessions after `start` up to and including `end` (0 when end <= start).
+
+    Like `business_days_between`, except that exchange holidays do not count: no price exists
+    for them, so an outlook built the morning after a holiday has seen nothing newer than one
+    built the weekday before it.
+    """
+    a = pd.Timestamp(start).date()
+    b = pd.Timestamp(end).date()
+    n, day = 0, a + timedelta(days=1)
+    while day <= b:
+        n += is_session(day)
+        day += timedelta(days=1)
+    return n
+
+
 def previous_session(day: date) -> date:
     """The last CBOT trading day before `day`."""
     day -= timedelta(days=1)
@@ -246,7 +262,7 @@ def freshness_block(
         "generated_at": generated_at.astimezone(UTC).isoformat(timespec="seconds"),
         "mode": "offline" if offline else "live",
         "stale_after_bdays": STALE_CLOSE_BDAYS,
-        "bdays_close_to_generated": business_days_between(as_of_close, gen_local),
+        "bdays_close_to_generated": sessions_between(as_of_close, gen_local),
         "next_wasde": next_wasde,
         "sources": sources.as_dict(),
         "degraded": bool(degraded),

@@ -5,7 +5,7 @@ that close is published and is never rewritten, so what the site showed on a giv
 on record whatever the code does later. If the same close is published again with a newer
 WASDE report (the second refresh pass on a WASDE day), that outlook is archived as well, as
 `archive/<as_of_close>_<wasde month>.json`. An outlook built more than ARCHIVE_MAX_LAG_BDAYS
-business days after its close is published but not archived, so a late rebuild can never
+CBOT sessions after its close is published but not archived, so a late rebuild can never
 backfill the record with hindsight.
 
 Revisions (P23b). The newest record for a close and WASDE report must match the outlook the
@@ -37,7 +37,7 @@ import pandas as pd
 
 from soyforecast.config import ARCHIVE_MAX_LAG_BDAYS, CLOSE_REVISION_TOL_C_BU
 from soyforecast.features.dataset import close_on_or_before
-from soyforecast.freshness import business_days_between, chicago_now
+from soyforecast.freshness import chicago_now, sessions_between
 from soyforecast.logs import get_logger
 
 log = get_logger(__name__)
@@ -70,9 +70,13 @@ def snapshot(meta: dict[str, Any], outlook: dict[str, Any]) -> dict[str, Any]:
 
 
 def build_lag_bdays(snap: dict[str, Any]) -> int:
-    """Business days from the as-of close to the Chicago date the outlook was built."""
+    """CBOT sessions from the as-of close to the Chicago date the outlook was built.
+
+    Sessions, not weekdays: a close on the eve of an exchange holiday (December 31, 2026) can
+    only be settled, and so published, on the next session, which is still one session later.
+    """
     built = chicago_now(datetime.fromisoformat(snap["generated_at"])).date()
-    return business_days_between(snap["as_of_close"], built)
+    return sessions_between(snap["as_of_close"], built)
 
 
 def revision_of(entry: dict[str, Any]) -> int:
