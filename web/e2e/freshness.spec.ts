@@ -9,6 +9,15 @@ async function freshness(page: Page): Promise<Freshness> {
   return (await (await page.request.get("/data/meta.json")).json()).freshness;
 }
 
+// An outlook built more than this many business days after its close is published but never archived,
+// so a late rebuild cannot backfill the unseen record (soyforecast.config.ARCHIVE_MAX_LAG_BDAYS, kept
+// in step by tests/test_freshness_and_archive.py). The checks below follow validate.check_archived.
+const ARCHIVE_MAX_LAG_BDAYS = 1;
+
+function builtLate(meta: { freshness: { bdays_close_to_generated: number } }): boolean {
+  return meta.freshness.bdays_close_to_generated > ARCHIVE_MAX_LAG_BDAYS;
+}
+
 /** `days` weekdays after an ISO date, at 15:00 Chicago (21:00 UTC is 15:00 CST / 16:00 CDT). */
 function weekdaysAfter(iso: string, days: number): Date {
   const d = new Date(`${iso}T21:00:00Z`);
@@ -78,7 +87,9 @@ test("the as-of close is visible at every width", async ({ page }) => {
 test("published-vs-outcome follows the archive index", async ({ page }) => {
   const index = await (await page.request.get("/data/archive/index.json")).json();
   const meta = await (await page.request.get("/data/meta.json")).json();
-  expect((await page.request.get(`/data/archive/${meta.as_of_close}.json`)).status()).toBe(200);
+  if (!builtLate(meta)) {
+    expect((await page.request.get(`/data/archive/${meta.as_of_close}.json`)).status()).toBe(200);
+  }
   await page.goto("/track-record/");
   const section = page.getByTestId("published-vs-outcome");
   await expect(section).toBeVisible();
@@ -107,7 +118,11 @@ test("the newest archived record matches the live outlook for the same close", a
   const newest = (index.entries as { revision: number; as_of_close: string; latest_wasde: string; p0_c_bu: number; horizons: { h: number; central: number }[] }[])
     .filter((e) => e.as_of_close === meta.as_of_close && e.latest_wasde === meta.latest_wasde.month)
     .sort((a, b) => b.revision - a.revision)[0];
-  expect(newest, "the outlook on the site is archived").toBeTruthy();
+  if (!newest) {
+    // Only an outlook built too late to be archived may be missing from the record.
+    expect(builtLate(meta), "the outlook on the site is archived").toBe(true);
+    return;
+  }
   expect(newest.p0_c_bu).toBeCloseTo(outlook.last.c_bu, 2);
   for (const h of outlook.horizons as { h: number; central: number }[]) {
     expect(newest.horizons.find((x) => x.h === h.h)?.central).toBeCloseTo(h.central, 2);
