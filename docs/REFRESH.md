@@ -57,10 +57,9 @@ When a refresh fails, including a failed gate, when its close is stale (even on 
 
 The alert is written with `GITHUB_TOKEN` and an explicit `-R`, so it still goes out when `REFRESH_TOKEN` itself is the failure or the run failed before the checkout, and an issue opened by `github-actions[bot]` notifies the owner (issues opened with the owner's own PAT do not). The first step of every run checks `REFRESH_TOKEN` and names an expired or revoked token as the cause; the `||` fallback to `GITHUB_TOKEN` only covers an empty secret, so an expired one would otherwise fail every `gh` call with HTTP 401 (December 2026: four days without a refresh).
 
-Two more signals cover what an alert issue cannot:
+`token-expiry.yml` (Mondays and Thursdays, manual) reads the token's expiry date from the `github-authentication-token-expiration` response header and fails 21 days before it, so GitHub's *Run failed: Token expiry check* email arrives while there is time to renew the secret. A token without an expiry date passes.
 
-- **`token-expiry.yml` (Mondays and Thursdays, manual).** Reads the token's expiry date from the `github-authentication-token-expiration` response header and fails 21 days before it, so GitHub's *Run failed: Token expiry check* email arrives while there is time to renew the secret. A token without an expiry date passes.
-- **Heartbeat.** With the `HEALTHCHECK_URL` secret set, every run pings healthchecks.io (`/fail` when it failed). healthchecks.io alerts when a weekday passes without a successful run, which also covers runs GitHub delays for hours or skips: those send no failure email.
+A run that GitHub delays for hours or skips sends no failure email and opens no alert; the site's stale banner still shows once the close is more than 3 business days old.
 
 ## Outlook archive: the unseen track record
 
@@ -86,7 +85,6 @@ Two more signals cover what an alert issue cannot:
 4. **Actions permissions.** Settings → Actions → General → Workflow permissions: allow GitHub Actions to create and approve pull requests. This is needed when no `REFRESH_TOKEN` is set.
 5. **Deploys.** The Vercel Git integration deploys `main` when the PR merges, and no deploy secret is needed in Actions.
 6. **Cron keep-alive.** GitHub disables scheduled workflows after 60 days without repository activity. Merged refresh PRs count as activity, but if the refresh has been failing for two months, re-enable it under Actions → Data refresh.
-7. **Heartbeat (optional, recommended).** On healthchecks.io, add a check with schedule *Cron* `17 1 * * 1-5`, time zone UTC, grace time 23 hours, and save its ping URL as the repository secret `HEALTHCHECK_URL`. A weekday without a successful refresh then alerts by the next morning (UTC), and a failed run alerts at once.
 
 A manual run (Actions → Data refresh → *Run workflow*) goes through the same close guard, so before the close or once the close is published it does nothing. Its `force` input skips the guard, for example to retry after a degraded run or to pick up a late WASDE report for an already published close; the ingest still publishes final sessions only. Its `allow_stale` input lets an old close through, for example right after a long exchange holiday.
 
