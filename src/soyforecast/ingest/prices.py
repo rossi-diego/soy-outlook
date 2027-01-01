@@ -28,6 +28,7 @@ from pandas.tseries.offsets import BDay
 
 from soyforecast.config import (
     PRICE_CONTRACT_WINDOW_BDAYS,
+    PRICE_DOWNLOAD_LOOKBACK_DAYS,
     PRICE_REQUIRE_CONTRACT_BDAYS,
     SOY_TICKER,
 )
@@ -213,11 +214,15 @@ def drop_unfinal(series: pd.Series, now: datetime | None = None) -> pd.Series:
 def _safe_download(
     downloader: Callable[[str, str], pd.Series], ticker: str, start: str
 ) -> pd.Series:
+    """The downloaded closes, sorted and deduplicated; empty (with a date index) on any failure."""
+    empty = pd.Series(dtype="float64", index=pd.DatetimeIndex([]))
     try:
         s = downloader(ticker, start)
     except Exception as exc:  # network, parsing, rate limit, delisted symbol
         log.warning("prices.download_failed", ticker=ticker, error=str(exc))
-        return pd.Series(dtype="float64")
+        return empty
+    if s.empty:  # yfinance returns a bare empty Series when Yahoo has no bars
+        return empty
     s = s.sort_index().astype("float64").dropna()
     return s[~s.index.duplicated(keep="last")]  # yfinance sometimes repeats the last row
 
@@ -258,8 +263,13 @@ def stitch_front_contracts(
         fill_start = window_start
 
     codes = sorted({price_contract(d)["code"] for d in pd.bdate_range(fill_start, cutoff)})
-    start = fill_start.date().isoformat()
-    by_code = {c: _safe_download(downloader, contract_symbol(c), start) for c in codes}
+    # A long window, cut back to the sessions to fill: Yahoo returns nothing for a short one
+    # (PRICE_DOWNLOAD_LOOKBACK_DAYS). An empty contract series still means no bar after the cache.
+    start = (fill_start - pd.Timedelta(days=PRICE_DOWNLOAD_LOOKBACK_DAYS)).date().isoformat()
+    by_code: dict[str, pd.Series] = {}
+    for c in codes:
+        own = _safe_download(downloader, contract_symbol(c), start)
+        by_code[c] = own[own.index >= fill_start]
     seen = set(base.index[base.index >= fill_start]) | {
         d for s in by_code.values() for d in s.index if fill_start <= d <= cutoff
     }
