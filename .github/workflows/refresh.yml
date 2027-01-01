@@ -216,16 +216,3 @@ jobs:
           else
             gh issue create -R "$REPO" --title "$title" --label data-alert --body "$body"
           fi
-
-      # Dead man's switch: healthchecks.io alerts when no successful run pings it on a weekday.
-      # That also covers runs GitHub delays for hours or skips, which send no failure email.
-      # Without the HEALTHCHECK_URL secret this step does nothing (setup: docs/REFRESH.md).
-      - name: Heartbeat (healthchecks.io)
-        if: always()
-        env:
-          HC: ${{ secrets.HEALTHCHECK_URL }}
-          JOB_STATUS: ${{ job.status }}
-        run: |
-          [ -n "$HC" ] || exit 0
-          [ "$JOB_STATUS" = "success" ] || HC="$HC/fail"
-          curl -fsS -m 10 --retry 3 -o /dev/null "$HC" || echo "::warning::Heartbeat ping failed"
