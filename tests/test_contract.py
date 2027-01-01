@@ -98,15 +98,16 @@ def test_publish_swaps_in_a_complete_folder_and_keeps_the_archive(fixture_run, t
 
 
 def test_committed_archive_matches_the_committed_outlook():
-    """The newest archived record of the outlook on the site shows the same numbers (P23b)."""
-    from soyforecast.publish.archive import differences, load_archive, records_for, snapshot
+    """The newest archived record of the outlook on the site shows the same numbers (P23b).
+
+    The same check as the refresh gate (check_archived): an outlook built more than
+    ARCHIVE_MAX_LAG_BDAYS business days after its close is published but not archived.
+    """
+    from soyforecast.publish.validate import check_archived
 
     data = ROOT / "web" / "public" / "data"
     meta = json.loads((data / "meta.json").read_text(encoding="utf-8"))
-    outlook = json.loads((data / "outlook.json").read_text(encoding="utf-8"))
-    records = records_for(load_archive(data), meta["as_of_close"], meta["latest_wasde"]["month"])
-    assert records, f"outlook for {meta['as_of_close']} is not archived"
-    assert differences(records[-1], snapshot(meta, outlook)) == []
+    assert check_archived(data, meta) == []
 
 
 def test_publish_refuses_to_go_backwards(fixture_run, tmp_path):
